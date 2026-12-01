@@ -1,0 +1,6 @@
+.clasp.json
+.clasprc*
+Config.gs
+.env*
+node_modules/
+*.log
