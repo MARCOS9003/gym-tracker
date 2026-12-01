@@ -93,12 +93,28 @@ export async function sync() {
 }
 
 const photoCache = new Map();
+async function photoStore() {
+  try { return await globalThis.caches?.open('jim-private-photos-v1'); }
+  catch { return undefined; }
+}
+
+async function loadPhoto(url) {
+  const cache = await photoStore();
+  const cached = await cache?.match(url);
+  if (cached) return cached.text();
+  if (!state.key || !navigator.onLine) throw new Error('Foto no disponible sin conexión');
+  const {data} = await request('photo', {url});
+  if (!data?.startsWith('data:image/jpeg;base64,')) throw new Error('Foto no válida');
+  try { await cache?.put(url, new Response(data)); }
+  catch { /* The photo can still be displayed if storage is full. */ }
+  return data;
+}
+
 export function imageData(url) {
   if (url.startsWith('data:image/jpeg;base64,')) return Promise.resolve(url);
-  if (!state.key || !navigator.onLine) return Promise.reject(new Error('Foto no disponible sin conexión'));
   if (!photoCache.has(url)) {
     if (photoCache.size >= 24) photoCache.delete(photoCache.keys().next().value);
-    photoCache.set(url, request('photo', {url}).then(({data}) => data).catch(error => {
+    photoCache.set(url, loadPhoto(url).catch(error => {
       photoCache.delete(url);
       throw error;
     }));

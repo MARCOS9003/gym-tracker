@@ -50,7 +50,7 @@ export function radar(current, previous) {
 
 const number = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 1});
 export function line(rows, series, label, independent = false) {
-  rows = rows.filter(row => series.some(({key}) => row[key] !== '' && Number.isFinite(+row[key])));
+  rows = rows.filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row.date) && Number.isFinite(Date.parse(row.date)) && series.some(({key}) => row[key] !== '' && Number.isFinite(+row[key])));
   if (!rows.length) return '<p class="muted">Todavía no hay datos para esta gráfica.</p>';
   const dates = rows.map(row => Date.parse(row.date));
   const from = Math.min(...dates), to = Math.max(...dates);
