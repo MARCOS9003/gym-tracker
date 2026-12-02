@@ -31,17 +31,18 @@ export function change(update) {
   }
 }
 
-function upsert(table, rows, row) {
+function upsert(table, rows, row, mergeLocal = false) {
   const idx = rows.findIndex(old => rowId(table, old) === rowId(table, row));
   if (idx === -1) rows.push(row);
-  else rows[idx] = row;
+  else if (!mergeLocal) rows[idx] = row;
+  else if (!rows[idx].eliminado) rows[idx] = row.eliminado ? {...rows[idx], ...row} : row;
 }
 
 export function commit(changes, extra = () => {}) {
   change(() => {
     for (const [table, rows] of Object.entries(changes)) {
       for (const row of rows) {
-        upsert(table, state.data[table], row);
+        upsert(table, state.data[table], row, true);
         upsert(table, state.pending[table], row);
       }
     }
@@ -74,14 +75,18 @@ export async function sync() {
     if (hasPhoto) photos++;
   }
   try {
-    const {data} = await request('sync', {changes}, key);
+    const hasDeletions = ['Ejercicios', 'Rutinas'].some(table => changes[table].some(row => row.eliminado));
+    const {data, revision} = await request(hasDeletions ? 'syncV2' : 'sync', {changes}, key);
+    if (hasDeletions && revision !== 2) {
+      throw new Error('Google aún no admite los borrados. Se conservan en este dispositivo.');
+    }
     if (state.key !== key) return;
     change(() => {
       for (const table of tables) {
         const sent = new Set(changes[table]);
         state.pending[table] = state.pending[table].filter(row => !sent.has(row));
         state.data[table] = data[table];
-        for (const row of state.pending[table]) upsert(table, state.data[table], row);
+        for (const row of state.pending[table]) upsert(table, state.data[table], row, true);
       }
       state.last = Date.now();
     });

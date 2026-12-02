@@ -1,6 +1,6 @@
 const SCHEMA = {
-  Ejercicios: 'id nombre grupo_muscular musculos_secundarios maquina_o_equipo notas_ajuste imagen_url',
-  Rutinas: 'id nombre_rutina ejercicios_ids series_objetivo descanso_segundos',
+  Ejercicios: 'id nombre grupo_muscular musculos_secundarios maquina_o_equipo notas_ajuste imagen_url eliminado',
+  Rutinas: 'id nombre_rutina ejercicios_ids series_objetivo descanso_segundos eliminado',
   Sesiones: 'id_sesion fecha titulo duracion_min volumen_total_kg num_records notas',
   Historial: 'id_sesion fecha ejercicio_id serie_num peso_kg reps es_record',
   Salud: 'id fecha peso_kg grasa_corporal_pct cintura_cm sueno_horas energia_1_5 notas foto_url'
@@ -16,6 +16,10 @@ function initialize() {
     if (!sheet.getLastRow()) {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       sheet.setFrozenRows(1);
+    } else if (headers.includes('eliminado')) {
+      const marker = sheet.getRange(1, headers.length);
+      if (!marker.getValue()) marker.setValue('eliminado');
+      else if (marker.getValue() !== 'eliminado') throw new Error('Unexpected archive column');
     }
     tabs[name] = {sheet, headers};
   }
@@ -23,7 +27,7 @@ function initialize() {
 }
 
 function doGet() {
-  return json({ok: true, service: 'JIM'});
+  return json({ok: true, service: 'JIM', revision: 2});
 }
 
 function doPost(event) {
@@ -35,7 +39,7 @@ function doPost(event) {
     for (let i = 0; i < JIM_KEY.length; i++) diff |= input.key.charCodeAt(i) ^ JIM_KEY.charCodeAt(i);
     if (diff) return json({error: 'Clave no válida'});
     if (input.action === 'photo') return json({data: readPhoto(input.url)});
-    if (input.action !== 'sync') return json({error: 'Acción desconocida'});
+    if (input.action !== 'sync' && input.action !== 'syncV2') return json({error: 'Acción desconocida'});
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     const tabs = initialize();
@@ -48,7 +52,7 @@ function doPost(event) {
         Object.fromEntries(headers.map((field, index) => [field, cellValue(row[index])]))
       )
     ]));
-    return json({data});
+    return json({data, revision: 2});
   } catch (error) {
     console.error(error);
     return json({error: 'No se pudo completar la operación en Google.'});
@@ -73,18 +77,37 @@ function applyRows(name, {sheet, headers}, changes) {
     const values = headers.map(field => row[field] ?? '');
     const key = rowKey(name, values);
     if (!/^[\w:-]{1,160}$/.test(key)) throw new Error('Invalid row key');
+    const index = lookup.get(key);
+    const archiveColumn = headers.indexOf('eliminado') + 1;
+    if (archiveColumn) {
+      if (row.eliminado === true) {
+        if (index) {
+          sheet.getRange(index, archiveColumn).setValue(true);
+        } else {
+          values[archiveColumn - 1] = true;
+          sheet.appendRow(values.map(safeCell));
+          lookup.set(key, sheet.getLastRow());
+        }
+        continue;
+      }
+      // A stale device cannot restore an archived ID by uploading an old edit.
+      if (index && sheet.getRange(index, archiveColumn).getValue() === true) continue;
+    }
     const photoIndex = headers.findIndex(field => field === 'foto_url' || field === 'imagen_url');
     if (photoIndex >= 0 && String(values[photoIndex]).startsWith('data:')) {
       values[photoIndex] = savePhoto(name, key, values[photoIndex]);
     }
-    const cells = values.map(value => typeof value === 'string' && /^[=+\-@']/u.test(value) ? "'" + value : value);
-    const index = lookup.get(key);
+    const cells = values.map(safeCell);
     if (index) sheet.getRange(index, 1, 1, headers.length).setValues([cells]);
     else {
       sheet.appendRow(cells);
       lookup.set(key, sheet.getLastRow());
     }
   }
+}
+
+function safeCell(value) {
+  return typeof value === 'string' && /^[=+\-@']/u.test(value) ? "'" + value : value;
 }
 
 function folderFor(name) {

@@ -20,6 +20,7 @@ const fmt = value => num.format(+value);
 const displayDate = date => Number.isFinite(+dateAt(date)) ? fullDate.format(dateAt(date)) : date;
 const order = (a,b) => b.fecha.localeCompare(a.fecha);
 const byId = (table,key) => state.data[table].find(row => row.id === key);
+const library = table => state.data[table].filter(row => !row.eliminado);
 const exerciseName = key => byId('Ejercicios',key)?.nombre || 'Ejercicio';
 const page = () => Object.hasOwn(pages,location.hash.slice(1)) ? location.hash.slice(1) : 'inicio';
 const medal = '<span class="gold" title="Récord personal" aria-label="Récord personal">' + icon('gold') + '</span>';
@@ -149,44 +150,65 @@ function exerciseForm(key) {
     field('Máquina o equipo',input('maquina_o_equipo',row.maquina_o_equipo,'maxlength="100"')) +
     field('Notas de ajuste',area('notas_ajuste',row.notas_ajuste)) + photoFields()));
 }
+function routineExercises(row) {
+  return [...new Set(split(row.ejercicios_ids))].filter(key => {
+    const exercise = byId('Ejercicios',key);
+    return exercise && !exercise.eliminado;
+  });
+}
+function setTarget(row,key) {
+  let targets = row.series_objetivo;
+  if (typeof targets === 'string' && targets.startsWith('{')) {
+    try {targets = JSON.parse(targets)[key];}
+    catch {targets = undefined;}
+  }
+  const count = Number(targets);
+  return Number.isInteger(count) && count >= 1 && count <= 100 ? count : 3;
+}
 function routineForm(key) {
-  if (!state.data.Ejercicios.length) {exerciseForm(''); return;}
+  const available = library('Ejercicios');
+  if (!key && !available.length) {exerciseForm(''); return;}
   const row = byId('Rutinas',key) || {};
-  const configured = split(row.ejercicios_ids).map(key => byId('Ejercicios',key)).filter(Boolean);
-  const exercises = [...configured,...state.data.Ejercicios.filter(ex => !configured.includes(ex))];
+  const configured = routineExercises(row);
+  const exercises = [...configured.map(id => byId('Ejercicios',id)), ...available.filter(ex => !configured.includes(ex.id))];
   showModal(key ? 'Editar rutina' : 'Nueva rutina',form('routine',key,
     field('Nombre',input('nombre_rutina',row.nombre_rutina,'required maxlength="100"')) +
-    '<div class="grid">' + field('Series por ejercicio',numberField('series_objetivo',row.series_objetivo || 3,1,100,'1',true)) +
-    field('Descanso en segundos',numberField('descanso_segundos',row.descanso_segundos ?? 90,0,1800,'1',true)) + '</div>' +
-    group('Ejercicios',exercises.map(ex => check('exercise',ex.id,ex.nombre,configured.includes(ex))).join(''))));
+    field('Descanso en segundos',numberField('descanso_segundos',row.descanso_segundos ?? 90,0,1800,'1',true)) +
+    group('Ejercicios',exercises.map(ex => {
+      const selected = configured.includes(ex.id);
+      return '<div class="routine-exercise">' + check('exercise',ex.id,ex.nombre,selected) +
+        '<label class="field routine-target"' + (selected ? '' : ' hidden') + '>Series' +
+        input('sets-' + esc(ex.id),setTarget(row,ex.id),'type="number" inputmode="numeric" min="1" max="100" step="1" required aria-label="Series de ' +
+          esc(ex.nombre) + '"' + (selected ? '' : ' disabled')) + '</label></div>';
+    }).join('') || '<p class="muted">No hay ejercicios disponibles.</p>')));
 }
 function training() {
   if (state.live) return liveView();
-  const exerciseList = state.data.Ejercicios.map(ex => action('exercise',
-    exerciseEntry(ex.id,[ex.grupo_muscular,ex.maquina_o_equipo].filter(Boolean).join(' · ')),ex.id,'card clickable')).join('');
+  const exerciseList = library('Ejercicios').map(ex => '<article class="card stack">' +
+    exerciseEntry(ex.id,[ex.grupo_muscular,ex.maquina_o_equipo].filter(Boolean).join(' · ')) +
+    '<div class="row wrap">' + action('exercise','Editar',ex.id,'text-button') +
+      action('deleteExercise','Eliminar',ex.id,'text-button danger') + '</div></article>').join('');
   return heading('Entrenar','Rutinas, ejercicios y registro de series',action('start','Sesión libre','','primary')) +
     '<div class="grid desktop"><section class="stack"><div class="between"><h2>Rutinas</h2>' + action('routine','Nueva rutina') + '</div>' +
-    (state.data.Rutinas.map(row => '<div class="card stack"><div class="between"><h3>' + esc(row.nombre_rutina) + '</h3>' +
-      action('routine','Editar',row.id,'text-button') + '</div><p class="muted">' + split(row.ejercicios_ids).map(key => esc(exerciseName(key))).join(' · ') +
-      '</p>' + action('start','Iniciar rutina',row.id,'primary') + '</div>').join('') || emptyCard('Sin rutinas','Agrupa tus ejercicios para repetir un entrenamiento.')) +
+    (library('Rutinas').map(row => {
+      const keys = routineExercises(row);
+      return '<div class="card stack"><h3>' + esc(row.nombre_rutina) + '</h3><div class="row wrap">' +
+        action('routine','Editar',row.id,'text-button') + action('deleteRoutine','Eliminar',row.id,'text-button danger') +
+        '</div><p class="muted">' + (keys.map(key => esc(exerciseName(key)) + ' · ' + setTarget(row,key) + ' series').join('<br>') || 'Sin ejercicios') +
+        '</p>' + action('start','Iniciar rutina',row.id,'primary') + '</div>';
+    }).join('') || emptyCard('Sin rutinas','Agrupa tus ejercicios para repetir un entrenamiento.')) +
     '</section><section class="stack"><div class="between"><h2>Ejercicios</h2>' + action('exercise','Nuevo ejercicio') + '</div>' +
     (exerciseList || emptyCard('Sin ejercicios','Añade un ejercicio y guarda sus ajustes para la próxima sesión.')) + '</section></div>';
 }
 const newSet = () => ({kg:'',reps:'',done:false,completedAt:0});
-function begin(key, selected = []) {
+function begin(key) {
   if (state.live) return;
   const routine = byId('Rutinas',key);
-  const keys = routine ? split(routine.ejercicios_ids) : selected;
-  if (!keys.length) {
-    if (!state.data.Ejercicios.length) {exerciseForm(''); return;}
-    showModal('Sesión libre',form('start','',group('Elige los ejercicios',state.data.Ejercicios.map(ex => check('exercise',ex.id,ex.nombre)).join('')),'Iniciar sesión'));
-    return;
-  }
+  const keys = routine ? routineExercises(routine) : [];
   const live = {
     id:id(), title:routine?.nombre_rutina || 'Entrenamiento libre', start:Date.now(), restUntil:0, rest:routine?.descanso_segundos ?? 90,
-    blocks:[...new Set(keys)].filter(ex => byId('Ejercicios',ex)).map(key => ({key,sets:Array.from({length:+routine?.series_objetivo || 3},newSet)}))
+    blocks:keys.map(key => ({key,sets:Array.from({length:setTarget(routine,key)},newSet)}))
   };
-  if (!live.blocks.length) throw new Error('La rutina necesita al menos un ejercicio.');
   change(() => {state.live = live;});
   dialog.close();
   location.hash = 'entrenar';
@@ -232,18 +254,35 @@ function liveView() {
       const ex = byId('Ejercicios',block.key);
       const last = [...state.data.Historial].reverse().filter(row => row.ejercicio_id === block.key).sort(order)[0];
       const marks = records(block);
-      return '<section class="card stack">' + exerciseEntry(block.key,last ? 'Última serie · ' + fmt(last.peso_kg) + ' kg × ' + fmt(last.reps) : 'Primera sesión') +
+      return '<section class="card stack"><div class="between">' +
+        exerciseEntry(block.key,last ? 'Última serie · ' + fmt(last.peso_kg) + ' kg × ' + fmt(last.reps) : 'Primera sesión') +
+        removeButton('removeBlock',blockIndex,'Quitar ' + exerciseName(block.key) + ' del entrenamiento') + '</div>' +
         (ex?.notas_ajuste ? '<p class="notes muted">' + esc(ex.notas_ajuste) + '</p>' : '') +
-        '<div class="sets muted"><small>#</small><small>kg</small><small>Reps</small><small>✓</small><small>PR</small></div>' +
+        (block.sets.length ? '<div class="sets muted"><small>#</small><small>kg</small><small>Reps</small><small>✓</small><small>PR</small><span></span></div>' : '') +
         block.sets.map((set,index) => {
           const attr = 'data-block="' + blockIndex + '" data-set="' + index + '"';
           return '<div class="sets ' + (set.done ? 'complete' : '') + '"><small>' + (index+1) + '</small>' +
             input('kg',set.kg,'type="number" min="0" max="9999" step="any" inputmode="decimal" aria-label="Peso de la serie ' + (index+1) + '" ' + attr + (set.done ? ' readonly' : '')) +
             input('reps',set.reps,'type="number" min="1" max="999" step="1" inputmode="numeric" aria-label="Repeticiones de la serie ' + (index+1) + '" ' + attr + (set.done ? ' readonly' : '')) +
             '<input type="checkbox" name="done" aria-label="Completar serie ' + (index+1) + '" ' + attr + (set.done ? ' checked' : '') + '><span>' +
-            (marks.has(index) ? medal : '') + '</span></div>';
+            (marks.has(index) ? medal : '') + '</span>' +
+            removeButton('removeSet',blockIndex + ':' + index,'Quitar serie ' + (index+1) + ' de ' + exerciseName(block.key)) + '</div>';
         }).join('') + action('addSet','Añadir serie',blockIndex,'text-button') + '</section>';
-    }).join('') + '</div><div class="section row wrap">' + action('addExercise','Añadir ejercicio') + action('cancel','Descartar sesión') + '</div>';
+    }).join('') + '</div>' + (live.blocks.length ? '' : emptyCard('Sesión vacía','Añade un ejercicio y las series que quieras registrar.')) +
+    '<div class="section row wrap">' + action('addExercise','Añadir ejercicio') + action('cancel','Descartar sesión') + '</div>';
+}
+function removeButton(actionName,value,label) {
+  return '<button type="button" class="remove-button" data-action="' + actionName + '" data-value="' + value +
+    '" aria-label="' + esc(label) + '" title="' + esc(label) + '">×</button>';
+}
+function removeFromWorkout(blockIndex,setIndex) {
+  change(() => {
+    const live = state.live;
+    const block = live.blocks[blockIndex];
+    const removed = setIndex === undefined ? live.blocks.splice(blockIndex,1)[0].sets : block.sets.splice(setIndex,1);
+    if (removed.some(set => set.done && set.completedAt + live.rest*1000 === live.restUntil)) live.restUntil = 0;
+  });
+  render();
 }
 function finishForm() {
   if (!state.live.blocks.some(block => block.sets.some(set => set.done && validSet(set)))) throw new Error('Completa al menos una serie antes de guardar.');
@@ -358,13 +397,30 @@ function syncDialog() {
     (syncError ? '<p class="form-error">' + esc(syncError) + '</p>' : '') +
     (state.key ? action('disconnect','Desconectar este dispositivo','','text-button') : ''),'Sincronizar ahora'));
 }
+function confirmLibraryDeletion(table,key) {
+  const row = byId(table,key);
+  if (!row || row.eliminado) return;
+  const exercise = table === 'Ejercicios';
+  const name = exercise ? row.nombre : row.nombre_rutina;
+  showModal(exercise ? 'Eliminar ejercicio' : 'Eliminar rutina',form('deleteLibrary',key,
+    input('table',table,'type="hidden"') + '<p>¿Eliminar <strong>' + esc(name) + '</strong>?</p>' +
+    (exercise ? '<p class="muted">Dejará de aparecer en la biblioteca y en las rutinas. Podrás seguir consultando sus entrenamientos guardados.</p>' : '') +
+    action('closeDialog','Cancelar'),'Eliminar'));
+}
 const actions = {
   navigate(value) {location.hash = value;},
   train() {location.hash = 'entrenar';},
   session:sessionDetail, exercise:exerciseForm, routine:routineForm, start:begin, finish:finishForm, health:healthForm,
+  deleteExercise(key) {confirmLibraryDeletion('Ejercicios',key);},
+  deleteRoutine(key) {confirmLibraryDeletion('Rutinas',key);},
+  closeDialog() {dialog.close();},
   addSet(value) {change(() => state.live.blocks[+value].sets.push(newSet())); render();},
+  removeSet(value) {removeFromWorkout(...value.split(':').map(Number));},
+  removeBlock(value) {removeFromWorkout(+value);},
   addExercise() {
-    const options = state.data.Ejercicios.filter(ex => !state.live.blocks.some(block => block.key === ex.id));
+    const available = library('Ejercicios');
+    if (!available.length) {exerciseForm(''); return;}
+    const options = available.filter(ex => !state.live.blocks.some(block => block.key === ex.id));
     if (!options.length) {toast('Ya has añadido todos tus ejercicios.'); return;}
     showModal('Añadir ejercicio',form('addExercise','',field('Ejercicio','<select name="exercise">' + choices(options.map(ex => [ex.id,ex.nombre])) + '</select>')));
   },
@@ -412,7 +468,7 @@ content.addEventListener('change',event => {
     change(() => {
       set.done = el.checked;
       set.completedAt = el.checked ? Date.now() : 0;
-      if (el.checked) state.live.restUntil = Date.now() + state.live.rest*1000;
+      if (el.checked) state.live.restUntil = set.completedAt + state.live.rest*1000;
     });
   } catch (error) {toast(error.message);}
   render();
@@ -450,18 +506,28 @@ const submitters = {
     dialog.close();
     await startSync(true);
   },
-  start(key,data) {
-    const selected = data.getAll('exercise');
-    if (!selected.length) throw new Error('Elige al menos un ejercicio.');
-    begin('',selected);
+  deleteLibrary(key,data,values) {
+    if (!['Ejercicios','Rutinas'].includes(values.table)) throw new Error('Biblioteca desconocida.');
+    const row = byId(values.table,key);
+    if (!row || row.eliminado) return;
+    const archive = {...row,eliminado:true};
+    if (archive.imagen_url?.startsWith('data:')) archive.imagen_url = '';
+    commit({[values.table]:[archive]});
   },
   exercise:saveEntry.bind(null,'exercise'), health:saveEntry.bind(null,'health'),
   routine(key,data,values) {
     const selected = data.getAll('exercise'), title = values.nombre_rutina.trim();
     if (!selected.length || !title) throw new Error('Introduce un nombre y elige al menos un ejercicio.');
-    commit({Rutinas:[{id:key || id(),nombre_rutina:title,ejercicios_ids:selected.join(','),series_objetivo:+values.series_objetivo,descanso_segundos:+values.descanso_segundos}]});
+    const targets = Object.fromEntries(selected.map(exerciseId => [exerciseId,Number(values['sets-' + exerciseId])]));
+    if (Object.values(targets).some(count => !Number.isInteger(count) || count < 1 || count > 100)) {
+      throw new Error('Introduce un número de series entre 1 y 100 para cada ejercicio seleccionado.');
+    }
+    commit({Rutinas:[{
+      id:key || id(),nombre_rutina:title,ejercicios_ids:selected.join(','),
+      series_objetivo:JSON.stringify(targets),descanso_segundos:+values.descanso_segundos
+    }]});
   },
-  addExercise(key,data,values) {change(() => state.live.blocks.push({key:values.exercise,sets:Array.from({length:3},newSet)}));},
+  addExercise(key,data,values) {change(() => state.live.blocks.push({key:values.exercise,sets:[]}));},
   finish(key,data,values) {
     values.titulo = values.titulo.trim();
     if (!values.titulo) throw new Error('Introduce un título.');
@@ -469,6 +535,14 @@ const submitters = {
   },
   cancel() {change(() => {state.live = null;});}
 };
+modal.addEventListener('change',event => {
+  const checkbox = event.target;
+  const row = checkbox.closest('.routine-exercise');
+  if (!row || checkbox.name !== 'exercise') return;
+  const target = row.querySelector('.routine-target');
+  target.hidden = !checkbox.checked;
+  target.querySelector('input').disabled = !checkbox.checked;
+});
 modal.addEventListener('submit',async event => {
   event.preventDefault();
   const el = event.target, kind = el.dataset.form, key = el.dataset.key;
@@ -477,10 +551,11 @@ modal.addEventListener('submit',async event => {
   submit.disabled = true;
   try {
     await submitters[kind](key,data,values);
-    if (kind === 'sync' || kind === 'start') return;
+    if (kind === 'sync') return;
     dialog.close();
     render();
-    if (!['cancel','addExercise'].includes(kind)) toast('Guardado en este dispositivo.');
+    if (kind === 'deleteLibrary') toast('Eliminado de la biblioteca.');
+    else if (!['cancel','addExercise'].includes(kind)) toast('Guardado en este dispositivo.');
     void startSync();
   } catch (error) {
     el.querySelector('.form-error').textContent = error.name === 'QuotaExceededError' ? 'El almacenamiento local está lleno. Sincroniza los cambios pendientes.' : error.message;

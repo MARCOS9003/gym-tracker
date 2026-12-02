@@ -13,3 +13,7 @@ El proyecto enlazado a `IronLog_DB` usa cinco pestañas. El endpoint permite abr
 Para replicar el proyecto, ejecuta `clasp create --type sheets --title IronLog_DB` en `backend/` de una copia de trabajo, restaura el manifiesto de este repositorio y crea `Config.gs` con las constantes `JIM_SHEET` (ID de la hoja) y `JIM_KEY` (64 caracteres hexadecimales aleatorios). Ejecuta `clasp push` y `clasp deploy`. En el editor de Apps Script ejecuta `initialize` con la cuenta propietaria para autorizar Sheets y Drive. Usa la URL `/exec` en `docs/config.js`. Las credenciales y el archivo de vinculación de clasp están excluidos de Git.
 
 Para probar localmente, ejecuta `python -m http.server 8781 --directory docs` desde la raíz y abre `http://localhost:8781`. Usa un servidor HTTP para que funcionen los módulos y el service worker.
+
+## Biblioteca y rutinas
+
+Las rutinas nuevas guardan un objeto JSON de identificadores y objetivos en `series_objetivo`. Las rutinas anteriores siguen aceptando su número global. La columna `eliminado` de `Ejercicios` y `Rutinas` se añade al sincronizar. El borrado se sincroniza como marca en la fila para conservar el detalle de sesiones anteriores y evitar que una edición offline antigua restaure el registro.

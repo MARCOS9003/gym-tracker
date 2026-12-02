@@ -1,4 +1,4 @@
-const CACHE = 'jim-shell-v2';
+const CACHE = 'jim-shell-v3';
 const shell = ['./','./index.html','./style.css','./app.js','./data.js','./charts.js','./config.js','./manifest.json','./icons/jim.svg','./icons/jim-192.png','./icons/jim-512.png','./icons/apple-touch-icon.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
