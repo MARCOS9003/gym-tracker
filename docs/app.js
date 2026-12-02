@@ -4,6 +4,25 @@ import {muscles,anatomy,radar,line,colors} from './charts.js';
 
 const $ = selector => document.querySelector(selector);
 const content = $('#content'), dialog = $('#dialog'), modal = $('#modal-content');
+const setSheet = $('#set-sheet');
+const setTypes = {
+  calentamiento: {symbol:'W', label:'Serie de Calentamiento'},
+  normal: {symbol:'1', label:'Serie Normal'},
+  fallo: {symbol:'F', label:'Serie al Fallo'},
+  drop: {symbol:'D', label:'Serie Drop'}
+};
+const setType = set => Object.hasOwn(setTypes,set.tipo_serie) ? set.tipo_serie : 'normal';
+function setLabels(sets) {
+  let number = 0;
+  return sets.map(set => {
+    const type = setType(set);
+    if (type !== 'calentamiento') number++;
+    return type === 'normal' ? number : setTypes[type].symbol;
+  });
+}
+function badge(type,label) {
+  return '<span class="set-badge set-' + type + '">' + label + '</span>';
+}
 const pages = {inicio:'Inicio', entrenar:'Entrenar', estadisticas:'Estadísticas', salud:'Salud'};
 const paths = {
   inicio:'M3 11 12 3l9 8v9h-6v-6H9v6H3z', entrenar:'M2 12h20M6 7v10M3 9v6M18 7v10m3-8v6',
@@ -121,8 +140,7 @@ function sessionDetail(key) {
     (row.notas ? '<p class="notes">' + esc(row.notas) + '</p>' : '') + sessionRows(key).map(([exercise,sets]) => {
       const volume = sets.reduce((sum,set) => sum + set.peso_kg * set.reps,0);
       return '<section class="card stack">' + exerciseEntry(exercise,fmt(volume) + ' kg de volumen') +
-        sets.map(set => '<div class="between"><span>Serie ' + esc(set.serie_num) + '</span><strong>' + fmt(set.peso_kg) +
-          ' kg × ' + fmt(set.reps) + ' ' + (set.es_record === true ? medal : '') + '</strong></div>').join('') + '</section>';
+        renderPastSets(sets) + '</section>';
     }).join('') + '</div>');
 }
 const field = (label,html) => '<label class="field">' + label + html + '</label>';
@@ -200,7 +218,7 @@ function training() {
     '</section><section class="stack"><div class="between"><h2>Ejercicios</h2>' + action('exercise','Nuevo ejercicio') + '</div>' +
     (exerciseList || emptyCard('Sin ejercicios','Añade un ejercicio y guarda sus ajustes para la próxima sesión.')) + '</section></div>';
 }
-const newSet = () => ({kg:'',reps:'',done:false,completedAt:0});
+const newSet = () => ({kg:'',reps:'',done:false,completedAt:0,tipo_serie:'normal'});
 function begin(key) {
   if (state.live) return;
   const routine = byId('Rutinas',key);
@@ -221,12 +239,12 @@ function validSet(set) {
 function records(block) {
   let kg = 0, rm = 0;
   for (const row of state.data.Historial) {
-    if (row.ejercicio_id !== block.key) continue;
+    if (row.ejercicio_id !== block.key || setType(row) === 'calentamiento') continue;
     kg = Math.max(kg,+row.peso_kg);
     rm = Math.max(rm,epley(row.peso_kg,row.reps));
   }
   const result = new Set();
-  block.sets.map((set,index) => ({set,index})).filter(({set}) => set.done && validSet(set))
+  block.sets.map((set,index) => ({set,index})).filter(({set}) => set.done && validSet(set) && setType(set) !== 'calentamiento')
     .sort((a,b) => a.set.completedAt - b.set.completedAt).forEach(({set,index}) => {
       const estimate = epley(set.kg,set.reps);
       if (+set.kg > kg || estimate > rm + 1e-8) result.add(index);
@@ -253,23 +271,53 @@ function liveView() {
     live.blocks.map((block,blockIndex) => {
       const ex = byId('Ejercicios',block.key);
       const last = [...state.data.Historial].reverse().filter(row => row.ejercicio_id === block.key).sort(order)[0];
-      const marks = records(block);
+      const marks = records(block), labels = setLabels(block.sets);
       return '<section class="card stack"><div class="between">' +
         exerciseEntry(block.key,last ? 'Última serie · ' + fmt(last.peso_kg) + ' kg × ' + fmt(last.reps) : 'Primera sesión') +
         removeButton('removeBlock',blockIndex,'Quitar ' + exerciseName(block.key) + ' del entrenamiento') + '</div>' +
         (ex?.notas_ajuste ? '<p class="notes muted">' + esc(ex.notas_ajuste) + '</p>' : '') +
-        (block.sets.length ? '<div class="sets muted"><small>#</small><small>kg</small><small>Reps</small><small>✓</small><small>PR</small><span></span></div>' : '') +
+        (block.sets.length ? '<div class="sets muted"><small>#</small><small>kg</small><small>Reps</small><small>✓</small><small>PR</small></div>' : '') +
         block.sets.map((set,index) => {
           const attr = 'data-block="' + blockIndex + '" data-set="' + index + '"';
-          return '<div class="sets ' + (set.done ? 'complete' : '') + '"><small>' + (index+1) + '</small>' +
+          const type = setType(set), location = blockIndex + ':' + index;
+          return '<div class="sets ' + (set.done ? 'complete' : '') + '">' +
+            '<button type="button" class="set-trigger" data-action="setMenu" data-value="' + location +
+            '" aria-haspopup="dialog" aria-label="Fila ' + (index+1) + ': ' + setTypes[type].label + '">' +
+            badge(type,labels[index]) + '</button>' +
             input('kg',set.kg,'type="number" min="0" max="9999" step="any" inputmode="decimal" aria-label="Peso de la serie ' + (index+1) + '" ' + attr + (set.done ? ' readonly' : '')) +
             input('reps',set.reps,'type="number" min="1" max="999" step="1" inputmode="numeric" aria-label="Repeticiones de la serie ' + (index+1) + '" ' + attr + (set.done ? ' readonly' : '')) +
             '<input type="checkbox" name="done" aria-label="Completar serie ' + (index+1) + '" ' + attr + (set.done ? ' checked' : '') + '><span>' +
-            (marks.has(index) ? medal : '') + '</span>' +
-            removeButton('removeSet',blockIndex + ':' + index,'Quitar serie ' + (index+1) + ' de ' + exerciseName(block.key)) + '</div>';
+            (marks.has(index) ? medal : '') + '</span></div>';
         }).join('') + action('addSet','Añadir serie',blockIndex,'text-button') + '</section>';
     }).join('') + '</div>' + (live.blocks.length ? '' : emptyCard('Sesión vacía','Añade un ejercicio y las series que quieras registrar.')) +
     '<div class="section row wrap">' + action('addExercise','Añadir ejercicio') + action('cancel','Descartar sesión') + '</div>';
+}
+function renderPastSets(sets) {
+  const labels = setLabels(sets);
+  return sets.map((set,index) => {
+    const type = setType(set);
+    return '<div class="between"><span title="' + setTypes[type].label + '" aria-label="' + setTypes[type].label + ' ' + labels[index] + '">' +
+      badge(type,labels[index]) + '</span><strong>' + fmt(set.peso_kg) + ' kg × ' + fmt(set.reps) + ' ' +
+      (type !== 'calentamiento' && set.es_record === true ? medal : '') + '</strong></div>';
+  }).join('');
+}
+function openSetMenu(value) {
+  const [blockIndex,setIndex] = value.split(':').map(Number);
+  const type = setType(state.live.blocks[blockIndex].sets[setIndex]);
+  $('#set-options').innerHTML = Object.entries(setTypes).map(([key,{symbol,label}]) =>
+    '<button type="button" class="set-option" data-action="setType" data-value="' + value + ':' + key +
+    '" aria-pressed="' + (key === type) + '">' + badge(key,symbol) + '<span>' + label +
+    '</span><span class="set-option-check" aria-hidden="true">' + (key === type ? '✓' : '') + '</span></button>').join('') +
+    action('removeSet',badge('fallo','✕') + '<span>Eliminar Serie</span>',value,'set-option set-option-delete');
+  setSheet.showModal();
+}
+function updateSetFromMenu(value) {
+  const [block,set,type] = value.split(':');
+  if (!Object.hasOwn(setTypes,type)) return;
+  change(() => {state.live.blocks[+block].sets[+set].tipo_serie = type;});
+  setSheet.close();
+  render();
+  content.querySelector('[data-action="setMenu"][data-value="' + block + ':' + set + '"]')?.focus({preventScroll:true});
 }
 function removeButton(actionName,value,label) {
   return '<button type="button" class="remove-button" data-action="' + actionName + '" data-value="' + value +
@@ -293,7 +341,7 @@ function finish(values) {
   const rows = live.blocks.flatMap(block => {
     const marks = records(block);
     return block.sets.flatMap((set,index) => set.done && validSet(set) ? [{
-      id_sesion:live.id,fecha,ejercicio_id:block.key,serie_num:index+1,peso_kg:+set.kg,reps:+set.reps,es_record:marks.has(index)
+      id_sesion:live.id,fecha,ejercicio_id:block.key,serie_num:index+1,peso_kg:+set.kg,reps:+set.reps,es_record:marks.has(index),tipo_serie:setType(set)
     }] : []);
   });
   const session = {
@@ -312,7 +360,7 @@ function counts(keys) {
     if (!ex) continue;
     for (const muscle of new Set([ex.grupo_muscular,...split(ex.musculos_secundarios)])) {
       if (!Object.hasOwn(groups,muscle)) continue;
-      groups[muscle]++;
+      if (setType(row) !== 'calentamiento') groups[muscle]++;
       volume[muscle] += row.peso_kg * row.reps;
     }
   }
@@ -327,7 +375,7 @@ function statistics() {
   const max = Math.max(1,...Object.values(groups));
   const exercise = byId('Ejercicios',statsExercise) || state.data.Ejercicios.find(ex => state.data.Historial.some(row => row.ejercicio_id === ex.id)) || state.data.Ejercicios[0];
   const timeline = new Map();
-  for (const row of state.data.Historial.filter(row => row.ejercicio_id === exercise?.id)) {
+  for (const row of state.data.Historial.filter(row => row.ejercicio_id === exercise?.id && setType(row) !== 'calentamiento')) {
     const point = timeline.get(row.fecha) || {date:row.fecha,weight:0,rm:0};
     point.weight = Math.max(point.weight,+row.peso_kg);
     point.rm = Math.max(point.rm,epley(row.peso_kg,row.reps));
@@ -415,7 +463,15 @@ const actions = {
   deleteRoutine(key) {confirmLibraryDeletion('Rutinas',key);},
   closeDialog() {dialog.close();},
   addSet(value) {change(() => state.live.blocks[+value].sets.push(newSet())); render();},
-  removeSet(value) {removeFromWorkout(...value.split(':').map(Number));},
+  setMenu:openSetMenu,
+  setType:updateSetFromMenu,
+  removeSet(value) {
+    removeFromWorkout(...value.split(':').map(Number));
+    setSheet.close();
+    const [block] = value.split(':');
+    (content.querySelector('[data-action="setMenu"][data-value="' + value + '"]') ||
+      content.querySelector('[data-action="addSet"][data-value="' + block + '"]'))?.focus({preventScroll:true});
+  },
   removeBlock(value) {removeFromWorkout(+value);},
   addExercise() {
     const available = library('Ejercicios');
@@ -427,6 +483,12 @@ const actions = {
   cancel() {showModal('Descartar sesión',form('cancel','','<p>Se perderán las series de esta sesión que está en curso.</p>','Descartar sesión'));},
   disconnect() {change(() => {state.key = ''; state.last = 0;}); dialog.close(); updateSync();}
 };
+$('#close-set-sheet').addEventListener('click',() => setSheet.close());
+setSheet.addEventListener('click',event => {
+  if (event.target !== setSheet) return;
+  const {left,right,top,bottom} = setSheet.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) setSheet.close();
+});
 $('#close').addEventListener('click',() => dialog.close());
 $('#sync').addEventListener('click',syncDialog);
 function selectMuscle(element) {

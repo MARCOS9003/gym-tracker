@@ -76,8 +76,13 @@ export async function sync() {
   }
   try {
     const hasDeletions = ['Ejercicios', 'Rutinas'].some(table => changes[table].some(row => row.eliminado));
-    const {data, revision} = await request(hasDeletions ? 'syncV2' : 'sync', {changes}, key);
-    if (hasDeletions && revision !== 2) {
+    const hasSetTypes = changes.Historial.some(row => row.tipo_serie !== undefined);
+    const action = hasSetTypes ? 'syncV3' : hasDeletions ? 'syncV2' : 'sync';
+    const {data, revision} = await request(action, {changes}, key);
+    if (hasSetTypes && !(revision >= 3)) {
+      throw new Error('Google aún no admite los tipos de serie. Se conservan en este dispositivo.');
+    }
+    if (hasDeletions && !(revision >= 2)) {
       throw new Error('Google aún no admite los borrados. Se conservan en este dispositivo.');
     }
     if (state.key !== key) return;

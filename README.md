@@ -17,3 +17,7 @@ Para probar localmente, ejecuta `python -m http.server 8781 --directory docs` de
 ## Biblioteca y rutinas
 
 Las rutinas nuevas guardan un objeto JSON de identificadores y objetivos en `series_objetivo`. Las rutinas anteriores siguen aceptando su número global. La columna `eliminado` de `Ejercicios` y `Rutinas` se añade al sincronizar. El borrado se sincroniza como marca en la fila para conservar el detalle de sesiones anteriores y evitar que una edición offline antigua restaure el registro.
+
+## Tipos de serie
+
+En un entrenamiento, pulsa la insignia de la primera columna para clasificar o eliminar una serie. `Historial.tipo_serie` guarda `normal`, `calentamiento`, `fallo` o `drop`. Las filas antiguas sin valor se leen como normales. El calentamiento aporta volumen y queda fuera del recuento efectivo, los récords y la evolución de marcas.
